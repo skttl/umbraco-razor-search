@@ -1,11 +1,11 @@
 # Installation
 
-Use the package line matching the CMS major. `main` targets Umbraco 19.0.0-rc1 and .NET 11. `v18/main` maintains Umbraco 18 and `v17/main` maintains Umbraco 17, both on .NET 10. SQL Server supports single-server and the documented load-balanced topology. SQLite is intended for one app instance but is not release-verified; see the [known limitations](../release-notes.md).
+Use the package line matching the CMS major. `main` targets Umbraco 19.0.0 and .NET 11. `v18/main` maintains Umbraco 18 and `v17/main` maintains Umbraco 17, both on .NET 10. SQL Server supports single-server and the documented load-balanced topology. SQLite is intended for one app instance but is not release-verified; see the [known limitations](../release-notes.md).
 
 ## Examine application
 
 ```powershell
-dotnet add package Umbraco.Community.RazorSearch.Examine --version 19.0.0-beta01
+dotnet add package Umbraco.Community.RazorSearch.Examine --version 19.0.0
 ```
 
 The companion installs core transitively. For Umbraco 18 use `18.0.0`; for Umbraco 17 use `17.0.0`.

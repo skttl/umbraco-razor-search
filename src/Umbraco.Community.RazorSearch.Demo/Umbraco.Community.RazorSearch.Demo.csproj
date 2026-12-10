@@ -9,8 +9,8 @@
   <ItemGroup>
     <PackageReference Include="Clean" Version="19.0.0-beta01" />
     <PackageReference Include="Microsoft.ICU.ICU4C.Runtime" Version="72.1.0.3" />
-    <PackageReference Include="Umbraco.Cms" Version="19.0.0-rc1" />
-    <PackageReference Include="Umbraco.Cms.Search.Provider.Examine" Version="19.0.0-rc1" />
+    <PackageReference Include="Umbraco.Cms" Version="19.0.0" />
+    <PackageReference Include="Umbraco.Cms.Search.Provider.Examine" Version="19.0.0" />
     <ProjectReference Include="..\Umbraco.Community.RazorSearch.Examine\Umbraco.Community.RazorSearch.Examine.csproj" />
     <ProjectReference Include="..\Umbraco.Community.RazorSearch\Umbraco.Community.RazorSearch.csproj" />
     <RuntimeHostConfigurationOption

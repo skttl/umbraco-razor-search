@@ -175,7 +175,7 @@ public class ExamineProviderIntegrationTests
             _systemFields.Setup(x => x.GetIndexFieldsAsync(content.Object, It.IsAny<string?[]>(), true, It.IsAny<CancellationToken>()))
                 .ReturnsAsync([new IndexField(Umbraco.Cms.Core.Constants.Search.FieldNames.PathIds,
                     new IndexValue { Keywords = [(root ?? id).AsKeyword()] }, null, null)]);
-            _protection.Setup(x => x.GetContentProtectionAsync(content.Object)).ReturnsAsync(protection);
+            _protection.Setup(x => x.GetContentProtectionAsync(content.Object, It.IsAny<CancellationToken>())).ReturnsAsync(protection);
             _filter.Setup(x => x.IsExcluded(content.Object, It.IsAny<string?>(), true)).Returns(excluded);
             using var synchronousIndexing = _index.WithThreadingMode(IndexThreadingMode.Synchronous);
             await _strategy.HandleAsync([new ContentIndexInfo(Constants.InternalIndex.Alias, [UmbracoObjectTypes.Document], _indexer)],

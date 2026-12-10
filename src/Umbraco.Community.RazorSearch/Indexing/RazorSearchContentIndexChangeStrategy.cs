@@ -57,7 +57,7 @@ internal sealed class RazorSearchContentIndexChangeStrategy(
                 || content.Published is false
             )
             {
-                await DeleteAsync(documentIndexes, [change.Id]);
+                await DeleteAsync(documentIndexes, [change.Id], cancellationToken);
                 IContent? removedContent = services.ContentService.GetById(change.Id);
                 if (removedContent is not null)
                 {
@@ -80,7 +80,7 @@ internal sealed class RazorSearchContentIndexChangeStrategy(
         using IServiceScope scope = serviceScopeFactory.CreateScope();
         ScopedServices services = ActivatorUtilities.CreateInstance<ScopedServices>(scope.ServiceProvider);
 
-        await indexInfo.Indexer.ResetAsync(indexInfo.IndexAlias);
+        await indexInfo.Indexer.ResetAsync(indexInfo.IndexAlias, cancellationToken);
 
         foreach (IContent rootContent in services.ContentService.GetRootContent())
         {
@@ -106,19 +106,19 @@ internal sealed class RazorSearchContentIndexChangeStrategy(
         Variation[] variations = RoutablePublishedVariations(content, services.ContentService);
         if (variations.Length == 0)
         {
-            await DeleteAsync(indexInfos, [content.Key]);
+            await DeleteAsync(indexInfos, [content.Key], cancellationToken);
             return;
         }
 
         IndexField[] fields = await BuildFieldsAsync(content, variations, services, cancellationToken);
         if (fields.Length == 0)
         {
-            await DeleteAsync(indexInfos, [content.Key]);
+            await DeleteAsync(indexInfos, [content.Key], cancellationToken);
             return;
         }
 
         ContentProtection? contentProtection = await services.ContentProtectionProvider.GetContentProtectionAsync(
-            content);
+            content, cancellationToken);
 
         foreach (ContentIndexInfo indexInfo in indexInfos)
         {
@@ -140,7 +140,7 @@ internal sealed class RazorSearchContentIndexChangeStrategy(
                 UmbracoObjectTypes.Document,
                 variations,
                 notification.Fields,
-                contentProtection);
+                contentProtection, cancellationToken);
         }
     }
 
@@ -256,7 +256,7 @@ internal sealed class RazorSearchContentIndexChangeStrategy(
 
     private async Task DeleteAsync(
         IReadOnlyCollection<ContentIndexInfo> indexInfos,
-        IReadOnlyCollection<Guid> ids)
+        IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken)
     {
         if (ids.Count == 0)
         {
@@ -265,7 +265,7 @@ internal sealed class RazorSearchContentIndexChangeStrategy(
 
         foreach (ContentIndexInfo indexInfo in indexInfos)
         {
-            await indexInfo.Indexer.DeleteAsync(indexInfo.IndexAlias, ids);
+            await indexInfo.Indexer.DeleteAsync(indexInfo.IndexAlias, ids, cancellationToken);
         }
     }
 

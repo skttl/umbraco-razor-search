@@ -62,7 +62,8 @@ public sealed class RazorSearchService(
             CreateAccessContext(),
             search.Skip,
             search.Take,
-            0
+            0,
+            cancellationToken
         );
 
         Document[] documents = searchResult.Documents.ToArray();
@@ -74,7 +75,7 @@ public sealed class RazorSearchService(
             {
                 SearchResult firstPage = await searcher.SearchAsync(
                     Constants.InternalIndex.Alias, search.Text, filters, [],
-                    [new ScoreSorter(Direction.Descending)], culture, null, CreateAccessContext(), 0, 1, 0);
+                    [new ScoreSorter(Direction.Descending)], culture, null, CreateAccessContext(), 0, 1, 0, cancellationToken);
                 return EmptyResult(search, firstPage.Total);
             }
             return EmptyResult(search, searchResult.Total);

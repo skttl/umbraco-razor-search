@@ -214,9 +214,9 @@ public class SearchContractTests
             var searcher = new Mock<ISearcher>();
             searcher.Setup(x => x.SearchAsync(It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<IEnumerable<Filter>?>(),
                     It.IsAny<IEnumerable<Facet>?>(), It.IsAny<IEnumerable<Sorter>?>(), It.IsAny<string?>(), It.IsAny<string?>(),
-                    It.IsAny<AccessContext?>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<int>()))
-                .Callback<string, string?, IEnumerable<Filter>?, IEnumerable<Facet>?, IEnumerable<Sorter>?, string?, string?, AccessContext?, int, int, int>(
-                    (_, _, filters, _, _, culture, segment, access, skip, take, _) =>
+                    It.IsAny<AccessContext?>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+                .Callback<string, string?, IEnumerable<Filter>?, IEnumerable<Facet>?, IEnumerable<Sorter>?, string?, string?, AccessContext?, int, int, int, CancellationToken>(
+                    (_, _, filters, _, _, culture, segment, access, skip, take, _, _) =>
                     { Filters = filters!.ToArray(); Culture = culture; Segment = segment; Access = access; Skip = skip; Take = take; })
                 .ReturnsAsync(result);
             var resolver = Mock.Of<ISearcherResolver>(x => x.GetSearcher(Constants.InternalIndex.Alias) == searcher.Object);

@@ -1,3 +1,7 @@
+# RazorSearch 19.0.0
+
+RazorSearch and its optional Examine companion now target the stable Umbraco 19.0.0 release and .NET 11. Earlier Umbraco versions are maintained on v18/main and v17/main.
+
 # Umbraco 19 beta
 
 Package version: `19.0.0-beta01`, targeting Umbraco `19.0.0-rc1` and .NET 11. This is a prerelease compatibility update, not a stable release.

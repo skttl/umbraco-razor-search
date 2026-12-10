@@ -2,12 +2,12 @@
 
 Search rendered Umbraco pages with Umbraco Search. RazorSearch stores HTML snapshots, extracts title, headings and body text, and contributes them to a dedicated search index.
 
-This branch targets Umbraco 19.0.0-rc1 and .NET 11. Use `v18/main` and the 18.x package line for Umbraco 18, or `v17/main` and the 17.x package line for Umbraco 17. SQLite is not release-verified; known concurrency limitations are recorded in the release notes.
+This branch targets Umbraco 19.0.0 and .NET 11. Use `v18/main` and the 18.x package line for Umbraco 18, or `v17/main` and the 17.x package line for Umbraco 17. SQLite is not release-verified; known concurrency limitations are recorded in the release notes.
 
 ## Install with Examine
 
 ```powershell
-dotnet add package Umbraco.Community.RazorSearch.Examine --version 19.0.0-beta01
+dotnet add package Umbraco.Community.RazorSearch.Examine --version 19.0.0
 ```
 
 The companion includes the core package and creates its physical Examine index. Umbraco 19 registers Search and its default Examine provider automatically. Keep the consuming application's normal `Program.cs` setup:
