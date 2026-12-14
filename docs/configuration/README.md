@@ -68,9 +68,13 @@ Only successful HTML/XHTML responses become usable snapshots. Cross-origin redir
 
 ## Queue
 
-`RenderQueue.Capacity` defaults to 256. It limits pending rendering work; a background rebuild producer waits for capacity without holding the management request open. Publishing during an active render schedules a later generation instead of losing the update.
+`RenderQueue.Capacity` defaults to 256. It limits pending jobs in the render channel. Publication and manual rebuilds discover documents in the background and wait there for available capacity. Publishing during an active render schedules a later generation.
+
+`RenderQueue.WorkerCount` defaults to 1 and accepts values from 1 to 16. Restart the application after changing it. Increase the count gradually while monitoring the site's response times, load and rendering errors. Custom renderers must support concurrent calls when this value exceeds 1.
 
 `RenderQueue.MaxAttempts` defaults to 3, `RetryDelay` to `00:00:02`, and `CompletedJobRetention` to 1000. Only transient failures are retried. A failed attempt preserves the previous usable snapshot. Queued work and job history disappear on restart.
+
+Delayed retries use a separate channel of the same capacity and return to the render queue after the delay. A retry waiting for this delay still counts as a running job. When the retry channel fills up, the worker waits and retries locally to bound memory use.
 
 ## Highlighting
 

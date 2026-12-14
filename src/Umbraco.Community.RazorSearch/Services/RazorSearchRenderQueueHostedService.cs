@@ -1,3 +1,4 @@
+using System.Threading.Channels;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.DependencyInjection;
@@ -6,6 +7,7 @@ using Umbraco.Cms.Core.Models.PublishedContent;
 using Umbraco.Cms.Core.Sync;
 using Umbraco.Cms.Core.Web;
 using Umbraco.Community.RazorSearch.Configuration;
+using Umbraco.Community.RazorSearch.Indexing;
 using Umbraco.Community.RazorSearch.Models;
 using Umbraco.Community.RazorSearch.Persistence.Models;
 using Umbraco.Community.RazorSearch.Persistence.Stores;
@@ -28,6 +30,24 @@ internal sealed class RazorSearchRenderQueueHostedService(
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        var settings = options.CurrentValue.RenderQueue;
+        var retries = Channel.CreateBounded<(RazorSearchRenderJob Job, DateTimeOffset Due)>(settings.Capacity);
+        var workers = Enumerable.Range(0, settings.WorkerCount).Select(_ => RunWorkerAsync(retries.Writer, stoppingToken));
+        await Task.WhenAll(workers.Append(DispatchRetriesAsync(retries.Reader, stoppingToken)));
+    }
+
+    private async Task DispatchRetriesAsync(ChannelReader<(RazorSearchRenderJob Job, DateTimeOffset Due)> reader, CancellationToken cancellationToken)
+    {
+        await foreach (var (job, due) in reader.ReadAllAsync(cancellationToken))
+        {
+            TimeSpan remaining = due - DateTimeOffset.UtcNow;
+            if (remaining > TimeSpan.Zero) await Task.Delay(remaining, cancellationToken);
+            await queue.RequeueRetryAsync(job, cancellationToken);
+        }
+    }
+
+    private async Task RunWorkerAsync(ChannelWriter<(RazorSearchRenderJob Job, DateTimeOffset Due)> retries, CancellationToken stoppingToken)
+    {
         while (!stoppingToken.IsCancellationRequested)
         {
             if (serverRoleAccessor.CurrentServerRole is not (ServerRole.Single or ServerRole.SchedulingPublisher))
@@ -38,7 +58,7 @@ internal sealed class RazorSearchRenderQueueHostedService(
             RazorSearchRenderJob job;
             try { job = await queue.DequeueAsync(stoppingToken); }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { break; }
-            try { await ProcessAsync(job, stoppingToken); }
+            try { await ProcessAsync(job, retries, stoppingToken); }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             { queue.MarkCancelled(job, "Rendering was cancelled during shutdown."); break; }
             catch (Exception exception)
@@ -49,10 +69,11 @@ internal sealed class RazorSearchRenderQueueHostedService(
         }
     }
 
-    private async Task ProcessAsync(RazorSearchRenderJob originalJob, CancellationToken cancellationToken)
+    private async Task ProcessAsync(RazorSearchRenderJob originalJob,
+        ChannelWriter<(RazorSearchRenderJob Job, DateTimeOffset Due)> retries, CancellationToken cancellationToken)
     {
         RazorSearchOptions settings = options.CurrentValue;
-        for (int attempt = 1; attempt <= settings.RenderQueue.MaxAttempts; attempt++)
+        for (int attempt = originalJob.AttemptCount; ; attempt++)
         {
             RazorSearchRenderJob job;
             using (var context = umbracoContextFactory.EnsureUmbracoContext())
@@ -108,11 +129,17 @@ internal sealed class RazorSearchRenderQueueHostedService(
                         .SingleOrDefault(x => string.Equals(x.Culture ?? string.Empty, job.Culture ?? string.Empty, StringComparison.OrdinalIgnoreCase));
                     snapshot = PreserveSnapshotOnFailure(existing, job, result);
                 }
-                await store.UpsertAsync(snapshot, cancellationToken);
+                if (!result.Success && transient && attempt < settings.RenderQueue.MaxAttempts
+                    && store is RefreshingRazorSearchSnapshotStore refreshingStore)
+                    await refreshingStore.RecordRetryAsync(snapshot, cancellationToken);
+                else
+                    await store.UpsertAsync(snapshot, cancellationToken);
             }
             if (result.Success) { queue.MarkCompleted(job, result); return; }
-            if (!transient || attempt == settings.RenderQueue.MaxAttempts)
+            if (!transient || attempt >= settings.RenderQueue.MaxAttempts)
             { queue.MarkFailed(job, result.ErrorMessage ?? "Rendering failed."); return; }
+            // A full retry lane must never block all readers of the main channel.
+            if (retries.TryWrite((job, DateTimeOffset.UtcNow + settings.RenderQueue.RetryDelay))) return;
             await Task.Delay(settings.RenderQueue.RetryDelay, cancellationToken);
         }
     }

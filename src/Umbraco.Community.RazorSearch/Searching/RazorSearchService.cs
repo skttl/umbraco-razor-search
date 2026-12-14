@@ -143,10 +143,8 @@ public sealed class RazorSearchService(
             return [];
         }
 
-        IReadOnlyCollection<RazorSearchSnapshot> snapshots = await snapshotStore.GetByContentKeysAsync(
-            documentIds,
-            cancellationToken
-        );
+        IReadOnlyCollection<RazorSearchSnapshot> snapshots = await snapshotStore.ReadAsync(
+            documentIds, SnapshotReadPurpose.Search, culture, cancellationToken);
         Dictionary<Guid, RazorSearchSnapshot[]> snapshotsByContentKey = snapshots
             .GroupBy(x => x.ContentKey)
             .ToDictionary(x => x.Key, x => x.ToArray());

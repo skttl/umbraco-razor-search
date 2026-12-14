@@ -43,6 +43,8 @@ public sealed class RazorSearchComposer : IComposer
                 sp,
                 ActivatorUtilities.CreateInstance<EfCoreRazorSearchSnapshotStore>(sp))));
         builder.Services.AddHostedService<RazorSearchRenderQueueHostedService>();
+        builder.Services.AddSingleton<RazorSearchPublicationQueue>();
+        builder.Services.AddHostedService(sp => sp.GetRequiredService<RazorSearchPublicationQueue>());
 
         builder.Services.Configure<UmbracoPipelineOptions>(options =>
             options.AddFilter(new UmbracoPipelineFilter("RazorSearchRenderingContext")

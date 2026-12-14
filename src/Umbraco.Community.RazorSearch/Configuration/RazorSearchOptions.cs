@@ -44,6 +44,9 @@ public sealed class RazorSearchHttpRendererOptions
 
 public sealed class RazorSearchRenderQueueOptions
 {
+    /// <summary>Maximum concurrent render jobs per rendering server. Requires restart.</summary>
+    [Range(1, 16), DefaultValue(1)]
+    public int WorkerCount { get; set; } = 1;
     [Range(1, 100000), DefaultValue(256)]
     public int Capacity { get; set; } = 256;
     [Range(1, 10), DefaultValue(3)]
