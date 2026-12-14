@@ -18,17 +18,32 @@ internal sealed class RazorSearchHtmlDocument
     public string ExtractText(INode node)
     {
         StringBuilder text = new();
-        AppendText(node, text);
+        bool pendingSpace = false;
+        AppendText(node, text, ref pendingSpace);
         // AngleSharp has already decoded character references; do not decode a second time.
-        return string.Join(" ", text.ToString().Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+        return text.ToString();
     }
     public string ExtractText(IEnumerable<IElement> elements) => string.Join(Environment.NewLine, elements.Select(ExtractText).Where(x => x.Length > 0));
-    private static void AppendText(INode node, StringBuilder text)
+    private static void AppendText(INode node, StringBuilder text, ref bool pendingSpace)
     {
-        if (node is IText value) { text.Append(value.Data); return; }
+        if (node is IText value)
+        {
+            foreach (char character in value.Data)
+            {
+                if (char.IsWhiteSpace(character))
+                {
+                    pendingSpace = true;
+                    continue;
+                }
+                if (pendingSpace && text.Length != 0) text.Append(' ');
+                pendingSpace = false;
+                text.Append(character);
+            }
+            return;
+        }
         bool block = node is IElement element && BlockElements.Contains(element.LocalName);
-        if (block) text.Append(' ');
-        foreach (INode child in node.ChildNodes) AppendText(child, text);
-        if (block) text.Append(' ');
+        if (block) pendingSpace = true;
+        foreach (INode child in node.ChildNodes) AppendText(child, text, ref pendingSpace);
+        if (block) pendingSpace = true;
     }
 }

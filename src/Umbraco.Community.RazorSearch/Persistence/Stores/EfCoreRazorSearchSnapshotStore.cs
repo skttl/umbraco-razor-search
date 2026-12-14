@@ -5,8 +5,64 @@ using Umbraco.Community.RazorSearch.Persistence.Models;
 
 namespace Umbraco.Community.RazorSearch.Persistence.Stores;
 
-public sealed class EfCoreRazorSearchSnapshotStore(IEFCoreScopeProvider<RazorSearchDbContext> scopeProvider) : IRazorSearchSnapshotStore
+public sealed class EfCoreRazorSearchSnapshotStore(IEFCoreScopeProvider<RazorSearchDbContext> scopeProvider)
+    : IRazorSearchSnapshotStore, IProjectedSnapshotReader
 {
+    async Task<IReadOnlyCollection<RazorSearchSnapshot>> IProjectedSnapshotReader.ReadAsync(
+        Guid[] keys, SnapshotReadPurpose purpose, string? culture, CancellationToken cancellationToken)
+    {
+        if (keys.Length == 0) return [];
+        using var scope = scopeProvider.CreateScope(RepositoryCacheMode.Unspecified, scopeFileSystems: false);
+        var snapshots = await scope.ExecuteWithContextAsync(async dbContext =>
+            await Project(dbContext.RazorSearchSnapshots.AsNoTracking().Where(x => keys.Contains(x.ContentKey)), purpose, culture)
+                .ToArrayAsync(cancellationToken));
+        scope.Complete();
+        return snapshots;
+    }
+
+    internal static IQueryable<RazorSearchSnapshot> Project(
+        IQueryable<RazorSearchSnapshotEntity> rows, SnapshotReadPurpose purpose, string? culture)
+    {
+        if (purpose == SnapshotReadPurpose.Identity)
+        {
+            return rows.Select(x => new RazorSearchSnapshot
+            {
+                Id = x.Id, ContentKey = x.ContentKey, Culture = x.Culture == "" ? null : x.Culture,
+                Snapshot = "", Route = "", Renderer = "",
+            });
+        }
+
+        if (purpose == SnapshotReadPurpose.Index)
+        {
+            return rows.Select(x => new RazorSearchSnapshot
+            {
+                ContentKey = x.ContentKey, Culture = x.Culture == "" ? null : x.Culture,
+                RenderStatus = x.RenderStatus, TitleText = x.TitleText, HeadingText = x.HeadingText, BodyText = x.BodyText,
+                Snapshot = "", Route = "", Renderer = "",
+            });
+        }
+
+        string normalized = NormalizeNullable(culture);
+        return rows.Where(x => x.RenderStatus == RazorSearchSnapshotStatuses.Success
+                && (x.Culture == "" || x.Culture.ToLower() == normalized))
+            .Select(x => new RazorSearchSnapshot
+            {
+                ContentKey = x.ContentKey, Culture = x.Culture == "" ? null : x.Culture,
+                RenderStatus = x.RenderStatus, UpdatedAtUtc = x.UpdatedAtUtc, TitleText = x.TitleText, SummaryText = x.SummaryText,
+                Snapshot = x.BodyText ?? x.Snapshot, Route = "", Renderer = "",
+            });
+    }
+
+    internal async Task<RazorSearchSnapshot?> GetIdentityAsync(Guid id, CancellationToken cancellationToken)
+    {
+        using var scope = scopeProvider.CreateScope(RepositoryCacheMode.Unspecified, scopeFileSystems: false);
+        var identity = await scope.ExecuteWithContextAsync(async dbContext =>
+            await Project(dbContext.RazorSearchSnapshots.Where(x => x.Id == id), SnapshotReadPurpose.Identity, null)
+                .FirstOrDefaultAsync(cancellationToken));
+        scope.Complete();
+        return identity;
+    }
+
     public async Task<RazorSearchSnapshot?> GetAsync(Guid id, CancellationToken cancellationToken = default)
     {
         using var scope = scopeProvider.CreateScope(RepositoryCacheMode.Unspecified, scopeFileSystems: false);
@@ -133,13 +189,23 @@ public sealed class EfCoreRazorSearchSnapshotStore(IEFCoreScopeProvider<RazorSea
         IReadOnlyCollection<RazorSearchSnapshot> upsertedSnapshots = await scope.ExecuteWithContextAsync(async dbContext =>
         {
             var persistedSnapshots = new List<RazorSearchSnapshot>(normalizedSnapshots.Length);
+            var existing = new Dictionary<(Guid, string), RazorSearchSnapshotEntity>();
+            foreach (var batch in normalizedSnapshots.Chunk(256))
+            {
+                Guid[] keys = batch.Select(x => x.ContentKey).Distinct().ToArray();
+                string[] cultures = batch.Select(x => NormalizeNullable(x.Culture)).Distinct().ToArray();
+                var rows = await dbContext.RazorSearchSnapshots
+                    .Where(x => keys.Contains(x.ContentKey) && cultures.Contains(x.Culture.Trim().ToLower()))
+                    .ToArrayAsync(cancellationToken);
+                foreach (var row in rows)
+                {
+                    existing[(row.ContentKey, NormalizeNullable(row.Culture))] = row;
+                }
+            }
 
             foreach (RazorSearchSnapshot snapshot in normalizedSnapshots)
             {
-                RazorSearchSnapshotEntity? existingEntity = await dbContext.RazorSearchSnapshots.FirstOrDefaultAsync(
-                    x => x.ContentKey == snapshot.ContentKey
-                        && x.Culture.Trim().ToLower() == NormalizeNullable(snapshot.Culture),
-                    cancellationToken);
+                existing.TryGetValue((snapshot.ContentKey, NormalizeNullable(snapshot.Culture)), out var existingEntity);
 
                 DateTimeOffset createdAtUtc = existingEntity?.CreatedAtUtc
                     ?? (snapshot.CreatedAtUtc == default ? snapshot.UpdatedAtUtc : snapshot.CreatedAtUtc);
@@ -197,17 +263,7 @@ public sealed class EfCoreRazorSearchSnapshotStore(IEFCoreScopeProvider<RazorSea
         using var scope = scopeProvider.CreateScope(scopeFileSystems: false);
 
         bool deleted = await scope.ExecuteWithContextAsync(async dbContext =>
-        {
-            RazorSearchSnapshotEntity? entity = await dbContext.RazorSearchSnapshots.FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
-            if (entity is null)
-            {
-                return false;
-            }
-
-            dbContext.RazorSearchSnapshots.Remove(entity);
-            await dbContext.SaveChangesAsync(cancellationToken);
-            return true;
-        });
+            await dbContext.RazorSearchSnapshots.Where(x => x.Id == id).ExecuteDeleteAsync(cancellationToken) > 0);
 
         if (deleted)
         {
@@ -222,20 +278,7 @@ public sealed class EfCoreRazorSearchSnapshotStore(IEFCoreScopeProvider<RazorSea
         using var scope = scopeProvider.CreateScope(scopeFileSystems: false);
 
         int deletedCount = await scope.ExecuteWithContextAsync(async dbContext =>
-        {
-            RazorSearchSnapshotEntity[] entities = await dbContext.RazorSearchSnapshots
-                .Where(x => x.ContentKey == contentKey)
-                .ToArrayAsync(cancellationToken);
-
-            if (entities.Length == 0)
-            {
-                return 0;
-            }
-
-            dbContext.RazorSearchSnapshots.RemoveRange(entities);
-            await dbContext.SaveChangesAsync(cancellationToken);
-            return entities.Length;
-        });
+            await dbContext.RazorSearchSnapshots.Where(x => x.ContentKey == contentKey).ExecuteDeleteAsync(cancellationToken));
 
         if (deletedCount > 0)
         {

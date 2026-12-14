@@ -37,5 +37,5 @@ internal sealed record RazorSearchSnapshotExtractionSettings(
     RazorSearchSnapshotTextSource[] BodySources,
     string[] RemoveSelectors)
 {
-    public static RazorSearchSnapshotExtractionSettings Default => new RazorSearchSnapshotExtractionOptions().CreateSettings();
+    public static RazorSearchSnapshotExtractionSettings Default { get; } = new RazorSearchSnapshotExtractionOptions().CreateSettings();
 }

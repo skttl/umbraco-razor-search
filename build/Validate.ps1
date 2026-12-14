@@ -19,7 +19,7 @@ try {
             throw "Tag $ReleaseVersion is not a valid NuGet/SemVer version."
         }
     } else {
-        $version = '0.0.0-dev'
+        $version = "$major.0.0-dev"
     }
     if ($version.Split('.')[0] -ne $major) { throw 'Package and Umbraco majors differ.' }
     [xml] $project = Get-Content src/Umbraco.Community.RazorSearch/Umbraco.Community.RazorSearch.csproj

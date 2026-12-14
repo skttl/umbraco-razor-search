@@ -17,7 +17,7 @@ internal static partial class RazorSearchSnapshotTextSanitizer
         RazorSearchSnapshotExtractionContext? context = null,
         RazorSearchSnapshotExtractionOptions? extractionOptions = null)
     {
-        RazorSearchSnapshotExtractionSettings settings = (extractionOptions ?? new RazorSearchSnapshotExtractionOptions()).CreateSettings();
+        RazorSearchSnapshotExtractionSettings settings = extractionOptions?.CreateSettings() ?? RazorSearchSnapshotExtractionSettings.Default;
         RazorSearchHtmlDocument document = CreateDocument(html, settings);
         string resolvedFinalUrl = string.IsNullOrWhiteSpace(finalUrl) ? sourceUrl : finalUrl;
         string titleText = ExtractTitleText(document, settings, context);
@@ -82,21 +82,23 @@ internal static partial class RazorSearchSnapshotTextSanitizer
     private static RazorSearchHtmlDocument CreateDocument(string html, RazorSearchSnapshotExtractionSettings settings)
     {
         RazorSearchHtmlDocument document = RazorSearchHtmlDocument.Parse(html);
-        foreach (IElement element in document.Root.QuerySelectorAll("script, style, noscript, template").ToArray())
+        foreach (IElement element in document.Root.QuerySelectorAll("script, style, noscript, template"))
         {
             element.Remove();
         }
 
         foreach (string removeSelector in settings.RemoveSelectors)
         {
-            if (RazorSearchHtmlSelector.TryParse(removeSelector, out RazorSearchHtmlSelector? selector) is false || selector is null)
+            try
             {
-                throw new InvalidOperationException($"Invalid RazorSearch removal selector '{removeSelector}'.");
+                foreach (IElement element in document.Root.QuerySelectorAll(removeSelector))
+                {
+                    element.Remove();
+                }
             }
-
-            foreach (IElement element in document.Root.QuerySelectorAll(selector.Value).ToArray())
+            catch (DomException exception)
             {
-                element.Remove();
+                throw new InvalidOperationException($"Invalid RazorSearch removal selector '{removeSelector}'.", exception);
             }
         }
 
@@ -168,8 +170,7 @@ internal static partial class RazorSearchSnapshotTextSanitizer
             return string.Empty;
         }
 
-        IElement[] matches = document.Root.QuerySelectorAll(source.Selector.Value)
-            .ToArray();
+        var matches = document.Root.QuerySelectorAll(source.Selector.Value);
 
         if (matches.Length == 0)
         {

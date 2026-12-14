@@ -105,73 +105,36 @@ internal sealed class DefaultRazorSearchManagementService(
 
     public Task<RazorSearchQueueStatusResponse> GetQueueStatusAsync(CancellationToken cancellationToken)
     {
-        IReadOnlyCollection<RazorSearchRenderJobStatus> allStatuses = renderQueue.GetAllStatuses();
-        DateTimeOffset now = timeProvider.GetUtcNow();
-
-        if (allStatuses.Count == 0)
-        {
-            return Task.FromResult(new RazorSearchQueueStatusResponse
-            {
-                RebuildOperations = rebuildQueue.GetStatuses(),
-                State = "idle",
-                UpdatedAt = now,
-                Message = "No RazorSearch jobs have been queued since the application started.",
-            });
-        }
-
-        QueueBatchSnapshot batchSnapshot = BuildQueueBatchSnapshot(allStatuses);
-
-        if (batchSnapshot.ActiveStatuses.Length == 0)
-        {
-            int idleCompletedCount = batchSnapshot.BatchStatuses.Count(x => x.State == RazorSearchRenderJobState.Succeeded);
-            int idleFailedCount = batchSnapshot.BatchStatuses.Count(x => x.State == RazorSearchRenderJobState.Failed);
-            int idleCancelledCount = batchSnapshot.BatchStatuses.Count(x => x.State == RazorSearchRenderJobState.Cancelled);
-            int idleTotalJobCount = batchSnapshot.BatchStatuses.Length;
-            int idleFinishedCount = idleCompletedCount + idleFailedCount + idleCancelledCount;
-            int idleProgressPercent = idleTotalJobCount == 0
-                ? 0
-                : (int)Math.Round((double)idleFinishedCount / idleTotalJobCount * 100, MidpointRounding.AwayFromZero);
-
-            return Task.FromResult(new RazorSearchQueueStatusResponse
-            {
-                RebuildOperations = rebuildQueue.GetStatuses(),
-                State = "idle",
-                TotalJobCount = idleTotalJobCount,
-                CompletedJobCount = idleCompletedCount,
-                FailedJobCount = idleFailedCount,
-                CancelledJobCount = idleCancelledCount,
-                ProgressPercent = idleProgressPercent,
-                UpdatedAt = batchSnapshot.BatchStatuses.Max(x => x.UpdatedAtUtc),
-                Message = BuildIdleQueueStatusMessage(idleTotalJobCount, idleCompletedCount, idleFailedCount, idleCancelledCount),
-            });
-        }
-
-        int pendingCount = batchSnapshot.BatchStatuses.Count(x => x.State == RazorSearchRenderJobState.Queued);
-        int runningCount = batchSnapshot.BatchStatuses.Count(x => x.State == RazorSearchRenderJobState.Running);
-        int completedCount = batchSnapshot.BatchStatuses.Count(x => x.State == RazorSearchRenderJobState.Succeeded);
-        int failedCount = batchSnapshot.BatchStatuses.Count(x => x.State == RazorSearchRenderJobState.Failed);
-        int cancelledCount = batchSnapshot.BatchStatuses.Count(x => x.State == RazorSearchRenderJobState.Cancelled);
-        int totalJobCount = batchSnapshot.BatchStatuses.Length;
-        int finishedCount = completedCount + failedCount + cancelledCount;
-        int progressPercent = totalJobCount == 0
-            ? 0
-            : (int)Math.Round((double)finishedCount / totalJobCount * 100, MidpointRounding.AwayFromZero);
-
+        var summary = renderQueue is FilteredRazorSearchRenderQueue builtIn
+            ? builtIn.GetSummary()
+            : GetCustomQueueSummary(renderQueue.GetAllStatuses());
+        var idle = summary.Current is null;
         return Task.FromResult(new RazorSearchQueueStatusResponse
         {
             RebuildOperations = rebuildQueue.GetStatuses(),
-            State = runningCount > 0 ? "running" : "queued",
-            TotalJobCount = totalJobCount,
-            PendingJobCount = pendingCount,
-            RunningJobCount = runningCount,
-            CompletedJobCount = completedCount,
-            FailedJobCount = failedCount,
-            CancelledJobCount = cancelledCount,
-            ProgressPercent = progressPercent,
-            UpdatedAt = batchSnapshot.BatchStatuses.Max(x => x.UpdatedAtUtc),
-            Message = BuildQueueStatusMessage(totalJobCount, pendingCount, runningCount, finishedCount),
-            CurrentJob = ResolveCurrentJobResponse(batchSnapshot.ActiveStatuses),
+            State = idle ? "idle" : summary.Running > 0 ? "running" : "queued",
+            TotalJobCount = summary.Total,
+            PendingJobCount = summary.Pending,
+            RunningJobCount = summary.Running,
+            CompletedJobCount = summary.Completed,
+            FailedJobCount = summary.Failed,
+            CancelledJobCount = summary.Cancelled,
+            ProgressPercent = summary.Total == 0 ? 0 : (int)Math.Round((double)summary.Finished / summary.Total * 100, MidpointRounding.AwayFromZero),
+            UpdatedAt = idle && summary.Total != 0 ? summary.UpdatedAt : timeProvider.GetUtcNow(),
+            Message = summary.Total == 0
+                ? "No RazorSearch jobs have been queued since the application started."
+                : idle
+                    ? BuildIdleQueueStatusMessage(summary.Total, summary.Completed, summary.Failed, summary.Cancelled)
+                    : BuildQueueStatusMessage(summary.Total, summary.Pending, summary.Running, summary.Finished),
+            CurrentJob = summary.Current is { } job ? MapQueueJobResponse(job) : null,
         });
+    }
+
+    private static RazorSearchQueueSummary GetCustomQueueSummary(IReadOnlyCollection<RazorSearchRenderJobStatus> statuses)
+    {
+        if (statuses.Count == 0) return RazorSearchQueueSummary.Create(statuses, 0);
+        var batch = BuildQueueBatchSnapshot(statuses);
+        return RazorSearchQueueSummary.Create(batch.BatchStatuses, batch.BatchStatuses.FirstOrDefault()?.BatchId ?? 0);
     }
 
     public Task<RazorSearchQueueBatchDetailsResponse> GetQueueBatchDetailsAsync(CancellationToken cancellationToken)
@@ -296,23 +259,6 @@ internal sealed class DefaultRazorSearchManagementService(
             RazorSearchRenderJobState.Succeeded => 4,
             _ => 5,
         };
-
-    private RazorSearchQueueJobResponse? ResolveCurrentJobResponse(IReadOnlyCollection<RazorSearchRenderJobStatus> activeStatuses)
-    {
-        RazorSearchRenderJobStatus? currentStatus = activeStatuses
-            .OrderByDescending(x => x.State == RazorSearchRenderJobState.Running)
-            .ThenBy(x => x.State == RazorSearchRenderJobState.Running
-                ? x.StartedAtUtc ?? x.EnqueuedAtUtc
-                : x.EnqueuedAtUtc)
-            .FirstOrDefault();
-
-        if (currentStatus is null)
-        {
-            return null;
-        }
-
-        return MapQueueJobResponse(currentStatus);
-    }
 
     private RazorSearchQueueJobResponse MapQueueJobResponse(RazorSearchRenderJobStatus currentStatus)
     {
