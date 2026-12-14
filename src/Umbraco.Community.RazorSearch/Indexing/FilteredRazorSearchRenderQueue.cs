@@ -71,4 +71,6 @@ internal sealed class FilteredRazorSearchRenderQueue(
     public IReadOnlyCollection<RazorSearchRenderJobStatus> GetStatuses(Guid contentKey) => innerQueue.GetStatuses(contentKey);
 
     public IReadOnlyCollection<RazorSearchRenderJobStatus> GetAllStatuses() => innerQueue.GetAllStatuses();
+
+    internal RazorSearchQueueSummary GetSummary() => innerQueue.GetSummary();
 }

@@ -13,8 +13,12 @@ internal sealed class RefreshingRazorSearchSnapshotStore(
     RazorSearchWorkCoordinator coordinator,
     IBackgroundRazorSearchRenderQueue queue,
     IDistributedContentIndexRefresher distributedContentIndexRefresher)
-    : IRazorSearchSnapshotStore
+    : IRazorSearchSnapshotStore, IProjectedSnapshotReader
 {
+    Task<IReadOnlyCollection<RazorSearchSnapshot>> IProjectedSnapshotReader.ReadAsync(
+        Guid[] keys, SnapshotReadPurpose purpose, string? culture, CancellationToken cancellationToken)
+        => innerStore.ReadAsync(keys, purpose, culture, cancellationToken);
+
     public Task<RazorSearchSnapshot?> GetAsync(Guid id, CancellationToken cancellationToken = default) =>
         innerStore.GetAsync(id, cancellationToken);
 
@@ -29,6 +33,11 @@ internal sealed class RefreshingRazorSearchSnapshotStore(
 
     public Task<IReadOnlyCollection<RazorSearchSnapshot>> SearchAsync(IEnumerable<string> terms, CancellationToken cancellationToken = default) =>
         innerStore.SearchAsync(terms, cancellationToken);
+
+    // Intermediate failures only record an attempt. The terminal write still refreshes
+    // metadata, access rules and custom notification fields even for identical HTML.
+    internal Task<RazorSearchSnapshot> RecordRetryAsync(RazorSearchSnapshot snapshot, CancellationToken cancellationToken)
+        => innerStore.UpsertAsync(snapshot, cancellationToken);
 
     public async Task<RazorSearchSnapshot> UpsertAsync(RazorSearchSnapshot snapshot, CancellationToken cancellationToken = default)
     {
@@ -46,7 +55,9 @@ internal sealed class RefreshingRazorSearchSnapshotStore(
 
     public async Task<bool> DeleteAsync(Guid id, CancellationToken cancellationToken = default)
     {
-        RazorSearchSnapshot? snapshot = await innerStore.GetAsync(id, cancellationToken);
+        var snapshot = innerStore is EfCoreRazorSearchSnapshotStore ef
+            ? await ef.GetIdentityAsync(id, cancellationToken)
+            : await innerStore.GetAsync(id, cancellationToken);
         if (snapshot is null)
         {
             return false;

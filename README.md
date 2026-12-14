@@ -61,6 +61,8 @@ A specified culture must match a configured Umbraco culture. The search includes
 
 Rendering and indexing happen asynchronously after publication. Each document and culture has one current snapshot. A temporary rendering failure preserves the last usable snapshot. Unpublishing, deleting and excluding content remove it from search.
 
+Publishing schedules the full subtree for background discovery. `RenderQueue.WorkerCount` defaults to 1. Increase it only when the site and any custom renderers can handle concurrent requests. Restart the application to apply a new worker count.
+
 The render queue and its history live in memory. Restarting the app loses pending work. Run a manual rebuild when necessary, including after changes to templates, shared content or extraction rules.
 
 Load balancing targets one dedicated backoffice server and multiple frontends with a shared SQL Server database and separate local Examine indexes. The backoffice owns rendering; Umbraco Search distributes index refreshes. Configure an internal render destination to avoid a stale frontend or CDN response. Multiple active backoffice servers are not supported.

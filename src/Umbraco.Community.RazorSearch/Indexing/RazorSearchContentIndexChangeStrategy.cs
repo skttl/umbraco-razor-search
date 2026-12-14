@@ -101,16 +101,18 @@ internal sealed class RazorSearchContentIndexChangeStrategy(
         IReadOnlyCollection<ContentIndexInfo> indexInfos,
         IContent content,
         ScopedServices services,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        IEnumerable<RazorSearchSnapshot>? snapshots = null)
     {
-        Variation[] variations = RoutablePublishedVariations(content, services.ContentService);
+        Variation[] variations = RoutablePublishedVariations(content, services);
         if (variations.Length == 0)
         {
             await DeleteAsync(indexInfos, [content.Key], cancellationToken);
             return;
         }
 
-        IndexField[] fields = await BuildFieldsAsync(content, variations, services, cancellationToken);
+        snapshots ??= await services.SnapshotStore.ReadAsync([content.Key], SnapshotReadPurpose.Index, null, cancellationToken);
+        IndexField[] fields = await BuildFieldsAsync(content, variations, snapshots, services, cancellationToken);
         if (fields.Length == 0)
         {
             await DeleteAsync(indexInfos, [content.Key], cancellationToken);
@@ -150,20 +152,25 @@ internal sealed class RazorSearchContentIndexChangeStrategy(
         ScopedServices services,
         CancellationToken cancellationToken)
     {
-        foreach (IContent descendant in GetDescendants(content, services.ContentService))
+        foreach (IContent[] page in GetDescendantPages(content, services.ContentService))
         {
-            if (cancellationToken.IsCancellationRequested)
+            if (cancellationToken.IsCancellationRequested) return;
+            Guid[] keys = page.Where(x => x.Published).Select(x => x.Key).ToArray();
+            IReadOnlyCollection<RazorSearchSnapshot> snapshots = keys.Length == 0 ? [] :
+                await services.SnapshotStore.ReadAsync(keys, SnapshotReadPurpose.Index, null, cancellationToken);
+            var byContentKey = snapshots.ToLookup(x => x.ContentKey);
+            foreach (IContent descendant in page)
             {
-                return;
+                if (cancellationToken.IsCancellationRequested) return;
+                await ReindexAsync(indexInfos, descendant, services, cancellationToken, byContentKey[descendant.Key]);
             }
-
-            await ReindexAsync(indexInfos, descendant, services, cancellationToken);
         }
     }
 
     private async Task<IndexField[]> BuildFieldsAsync(
         IContent content,
         IReadOnlyCollection<Variation> variations,
+        IEnumerable<RazorSearchSnapshot> snapshots,
         ScopedServices services,
         CancellationToken cancellationToken)
     {
@@ -171,18 +178,6 @@ internal sealed class RazorSearchContentIndexChangeStrategy(
             .Select(x => x.Culture)
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToArray();
-
-        IndexField[] systemFields = (await services.SystemFieldsContentIndexer.GetIndexFieldsAsync(
-                content,
-                cultures,
-                published: true,
-                cancellationToken))
-            .Where(x => RequiredSystemFieldNames.Contains(x.FieldName))
-            .ToArray();
-
-        IReadOnlyCollection<RazorSearchSnapshot> snapshots = await services.SnapshotStore.GetByContentKeyAsync(
-            content.Key,
-            cancellationToken);
 
         HashSet<string>? requestedCultures = cultures.Length == 0
             ? null
@@ -209,6 +204,13 @@ internal sealed class RazorSearchContentIndexChangeStrategy(
             return [];
         }
 
+        IndexField[] systemFields = (await services.SystemFieldsContentIndexer.GetIndexFieldsAsync(
+                content,
+                cultures,
+                published: true,
+                cancellationToken))
+            .Where(x => RequiredSystemFieldNames.Contains(x.FieldName))
+            .ToArray();
         var fields = new List<IndexField>(systemFields.Length + (indexedVariants.Length * 5));
         fields.AddRange(systemFields);
 
@@ -269,7 +271,7 @@ internal sealed class RazorSearchContentIndexChangeStrategy(
         }
     }
 
-    private IEnumerable<IContent> GetDescendants(IContent content, IContentService contentService)
+    private IEnumerable<IContent[]> GetDescendantPages(IContent content, IContentService contentService)
     {
         long pageIndex = 0;
         const int pageSize = 128;
@@ -290,10 +292,7 @@ internal sealed class RazorSearchContentIndexChangeStrategy(
                 yield break;
             }
 
-            foreach (IContent descendant in page)
-            {
-                yield return descendant;
-            }
+            yield return page;
 
             pageIndex++;
             if (pageIndex * pageSize >= totalRecords)
@@ -303,7 +302,7 @@ internal sealed class RazorSearchContentIndexChangeStrategy(
         }
     }
 
-    private Variation[] RoutablePublishedVariations(IContent content, IContentService contentService)
+    private Variation[] RoutablePublishedVariations(IContent content, ScopedServices services)
     {
         if (content.Published is false)
         {
@@ -317,14 +316,20 @@ internal sealed class RazorSearchContentIndexChangeStrategy(
 
         foreach (int ancestorId in GetAncestorIds(content))
         {
-            IContent? ancestor = contentService.GetById(ancestorId);
-            if (ancestor is null || ancestor.Published is false)
+            if (!services.Ancestors.TryGetValue(ancestorId, out var ancestor))
+            {
+                IContent? parent = services.ContentService.GetById(ancestorId);
+                ancestor = new AncestorStatus(parent?.Published == true,
+                    parent?.Published == true && parent.ContentType.VariesByCulture() ? parent.PublishedCultures.ToArray() : null);
+                services.Ancestors.Add(ancestorId, ancestor);
+            }
+            if (!ancestor.Published)
             {
                 cultures = [];
             }
-            else if (variesByCulture && ancestor.ContentType.VariesByCulture())
+            else if (variesByCulture && ancestor.Cultures is not null)
             {
-                cultures = cultures.Intersect(ancestor.PublishedCultures).ToArray();
+                cultures = cultures.Intersect(ancestor.Cultures).ToArray();
             }
 
             if (cultures.Length == 0)
@@ -390,11 +395,16 @@ internal sealed class RazorSearchContentIndexChangeStrategy(
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToArray();
 
+    private sealed record AncestorStatus(bool Published, string[]? Cultures);
+
     private sealed record ScopedServices(
         IContentService ContentService,
         IContentProtectionProvider ContentProtectionProvider,
         IEventAggregator EventAggregator,
         IRazorSearchSnapshotStore SnapshotStore,
         ISystemFieldsContentIndexer SystemFieldsContentIndexer,
-        IRazorSearchContentFilter ContentFilter);
+        IRazorSearchContentFilter ContentFilter)
+    {
+        public Dictionary<int, AncestorStatus> Ancestors { get; } = [];
+    }
 }

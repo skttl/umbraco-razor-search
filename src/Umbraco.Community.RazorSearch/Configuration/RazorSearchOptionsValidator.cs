@@ -31,6 +31,7 @@ internal sealed class RazorSearchOptionsValidator : IValidateOptions<RazorSearch
         else
         {
             if (queue.Capacity is < 1 or > 100000) Error("RenderQueue:Capacity must be between 1 and 100000.");
+            if (queue.WorkerCount is < 1 or > 16) Error("RenderQueue:WorkerCount must be between 1 and 16.");
             if (queue.MaxAttempts is < 1 or > 10) Error("RenderQueue:MaxAttempts must be between 1 and 10.");
             if (queue.RetryDelay <= TimeSpan.Zero || queue.RetryDelay > TimeSpan.FromHours(1)) Error("RenderQueue:RetryDelay must be positive and at most one hour.");
             if (queue.CompletedJobRetention is < 0 or > 100000) Error("RenderQueue:CompletedJobRetention must be between 0 and 100000.");

@@ -118,12 +118,13 @@ public sealed class RazorSearchManagementController(
         Response.Headers.CacheControl = "no-cache";
         Response.Headers.Append("X-Accel-Buffering", "no");
 
-        await WriteQueueStatusEventAsync(cancellationToken);
-
         await using IRazorSearchQueueActivitySubscription subscription = queueActivityNotifier.Subscribe(cancellationToken);
+        await WriteQueueStatusEventAsync(cancellationToken);
 
         while (await subscription.Reader.WaitToReadAsync(cancellationToken))
         {
+            // Coalesce bursts from discovery, rendering and retries for each dashboard.
+            await Task.Delay(TimeSpan.FromMilliseconds(250), cancellationToken);
             while (subscription.Reader.TryRead(out _))
             {
             }
