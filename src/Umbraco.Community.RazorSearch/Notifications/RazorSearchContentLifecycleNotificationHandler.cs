@@ -19,6 +19,9 @@ namespace Umbraco.Community.RazorSearch.Notifications;
 internal sealed class RazorSearchContentLifecycleNotificationHandler(
     IServiceScopeFactory serviceScopeFactory,
     IServerRoleAccessor serverRoleAccessor,
+    RazorSearchPublicationQueue publications,
+    IBackgroundRazorSearchRenderQueue backgroundQueue,
+    RazorSearchWorkCoordinator coordinator,
     ILogger<RazorSearchContentLifecycleNotificationHandler> logger)
     : INotificationAsyncHandler<ContentPublishedNotification>,
       INotificationAsyncHandler<ContentUnpublishedNotification>,
@@ -26,8 +29,16 @@ internal sealed class RazorSearchContentLifecycleNotificationHandler(
       INotificationAsyncHandler<ContentMovedNotification>,
       INotificationAsyncHandler<ContentMovedToRecycleBinNotification>
 {
-    public Task HandleAsync(ContentPublishedNotification notification, CancellationToken cancellationToken) =>
-        SynchronizeAsync(notification.PublishedEntities, false, cancellationToken);
+    public async Task HandleAsync(ContentPublishedNotification notification, CancellationToken cancellationToken)
+    {
+        if (serverRoleAccessor.CurrentServerRole is not (ServerRole.Single or ServerRole.SchedulingPublisher)) return;
+        var keys = notification.PublishedEntities.Select(x => x.Key).Distinct().ToArray();
+        foreach (var key in keys)
+        {
+            using (await coordinator.EnterAsync(key, cancellationToken)) backgroundQueue.Invalidate(key);
+        }
+        publications.Enqueue(keys);
+    }
     public Task HandleAsync(ContentUnpublishedNotification notification, CancellationToken cancellationToken) =>
         SynchronizeAsync(notification.UnpublishedEntities, false, cancellationToken);
     public Task HandleAsync(ContentDeletedNotification notification, CancellationToken cancellationToken) =>
@@ -41,7 +52,13 @@ internal sealed class RazorSearchContentLifecycleNotificationHandler(
     {
         if (serverRoleAccessor.CurrentServerRole is not (ServerRole.Single or ServerRole.SchedulingPublisher)) return;
         await using var scope = serviceScopeFactory.CreateAsyncScope();
-        var services = scope.ServiceProvider;
+        await SynchronizeTreeAsync(scope.ServiceProvider, roots, remove, cancellationToken);
+        logger.LogDebug("Synchronized RazorSearch snapshots and queued current published routes after a content lifecycle change.");
+    }
+
+    internal static async Task SynchronizeTreeAsync(IServiceProvider services, IEnumerable<IContent> roots, bool remove,
+        CancellationToken cancellationToken, HashSet<Guid>? covered = null)
+    {
         var contentService = services.GetRequiredService<IContentService>();
         var store = services.GetRequiredService<IRazorSearchSnapshotStore>();
         var queue = services.GetRequiredService<IRazorSearchRenderQueue>();
@@ -50,8 +67,10 @@ internal sealed class RazorSearchContentLifecycleNotificationHandler(
         var contextFactory = services.GetRequiredService<IUmbracoContextFactory>();
         var filter = services.GetRequiredService<IRazorSearchContentFilter>();
         // Descendant routes can change when any ancestor is renamed or moved.
-        foreach (IContent item in Expand(contentService, roots).DistinctBy(x => x.Key))
+        covered ??= [];
+        foreach (IContent item in RazorSearchRebuildQueue.Enumerate(contentService, roots, descendants: true))
         {
+            if (!covered.Add(item.Key)) continue;
             using (await coordinator.EnterAsync(item.Key, cancellationToken)) backgroundQueue.Invalidate(item.Key);
             using var context = contextFactory.EnsureUmbracoContext();
             IPublishedContent? published = context.UmbracoContext.Content?.GetById(item.Key);
@@ -65,29 +84,11 @@ internal sealed class RazorSearchContentLifecycleNotificationHandler(
                 if (!filter.IsExcluded(published, culture) && !string.IsNullOrWhiteSpace(route) && !route.StartsWith('#'))
                     routes[culture ?? string.Empty] = route;
             }
-            foreach (var snapshot in await store.GetByContentKeyAsync(item.Key, cancellationToken))
+            foreach (var snapshot in await store.ReadAsync([item.Key], SnapshotReadPurpose.Identity, null, cancellationToken))
                 if (!routes.ContainsKey(snapshot.Culture ?? string.Empty)) await store.DeleteAsync(snapshot.Id, cancellationToken);
             foreach (var route in routes)
                 await queue.EnqueueAsync(new RazorSearchRenderRequest { ContentKey = item.Key,
                     Culture = route.Key.Length == 0 ? null : route.Key, Route = route.Value }, cancellationToken);
-        }
-        logger.LogDebug("Synchronized RazorSearch snapshots and queued current published routes after a content lifecycle change.");
-    }
-
-    private static IEnumerable<IContent> Expand(IContentService service, IEnumerable<IContent> roots)
-    {
-        foreach (IContent root in roots)
-        {
-            yield return root;
-            long pageIndex = 0;
-            const int pageSize = 128;
-            while (true)
-            {
-                IContent[] page = service.GetPagedDescendants(root.Id, pageIndex, pageSize, out long total,
-                    filter: null, ordering: Ordering.By("id", Direction.Ascending)).ToArray();
-                foreach (IContent descendant in page) yield return descendant;
-                if (page.Length == 0 || ++pageIndex * pageSize >= total) break;
-            }
         }
     }
 }

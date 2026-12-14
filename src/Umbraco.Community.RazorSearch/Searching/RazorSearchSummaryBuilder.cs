@@ -12,7 +12,11 @@ internal static partial class RazorSearchSummaryBuilder
 
     public static string Build(string text, IReadOnlyCollection<string> terms, string highlightPattern)
     {
-        string normalizedText = NormalizeWhitespaceRegex().Replace(text, " ").Trim();
+        ReadOnlySpan<char> normalizedText = text.AsSpan().Trim();
+        if (NonCanonicalWhitespaceRegex().IsMatch(normalizedText))
+        {
+            normalizedText = NormalizeWhitespaceRegex().Replace(text, " ").AsSpan().Trim();
+        }
         if (normalizedText.Length == 0)
         {
             return string.Empty;
@@ -21,7 +25,7 @@ internal static partial class RazorSearchSummaryBuilder
         int firstMatchIndex = FindFirstMatchIndex(normalizedText, terms);
         int startIndex = Math.Max(0, firstMatchIndex - SummaryPadding);
         int maxLength = Math.Min(SummaryLength, normalizedText.Length - startIndex);
-        string snippet = normalizedText.Substring(startIndex, maxLength).Trim();
+        string snippet = normalizedText.Slice(startIndex, maxLength).Trim().ToString();
 
         if (startIndex > 0)
         {
@@ -36,20 +40,23 @@ internal static partial class RazorSearchSummaryBuilder
         return HighlightTerms(snippet, terms, NormalizeHighlightPattern(highlightPattern));
     }
 
-    private static int FindFirstMatchIndex(string text, IReadOnlyCollection<string> terms)
+    private static int FindFirstMatchIndex(ReadOnlySpan<char> text, IReadOnlyCollection<string> terms)
     {
-        int firstMatchIndex = 0;
+        int firstMatchIndex = text.Length;
 
         foreach (string term in terms)
         {
-            int index = text.IndexOf(term, StringComparison.OrdinalIgnoreCase);
-            if (index >= 0 && (firstMatchIndex == 0 || index < firstMatchIndex))
+            // An earlier match may end beyond the best start found so far.
+            int length = firstMatchIndex + Math.Min(text.Length - firstMatchIndex, term.Length);
+            int index = text[..length].IndexOf(term, StringComparison.OrdinalIgnoreCase);
+            if (index == 0) return 0;
+            if (index > 0 && index < firstMatchIndex)
             {
                 firstMatchIndex = index;
             }
         }
 
-        return firstMatchIndex;
+        return firstMatchIndex == text.Length ? 0 : firstMatchIndex;
     }
 
     private static string HighlightTerms(string text, IReadOnlyCollection<string> terms, string highlightPattern)
@@ -98,4 +105,7 @@ internal static partial class RazorSearchSummaryBuilder
 
     [GeneratedRegex(@"\s+")]
     private static partial Regex NormalizeWhitespaceRegex();
+
+    [GeneratedRegex(@"[^\S ]|  ")]
+    private static partial Regex NonCanonicalWhitespaceRegex();
 }

@@ -13,6 +13,7 @@ Use these when you need them:
 - [Configuration](configuration/README.md)
 - [Troubleshooting](troubleshooting/README.md)
 - [Customization](customization/README.md)
+- [Performance plan and verification](performance/README.md)
 - [Migrating from FullTextSearch](migrating-from-fulltextsearch/README.md)
 
 If you are migrating from `Our.Umbraco.FullTextSearch`, go straight to the migration guide after installation.

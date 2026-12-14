@@ -74,6 +74,20 @@ public sealed class RazorSearchConfigurationTests
     }
 
     [Theory]
+    [InlineData(0, false)]
+    [InlineData(1, true)]
+    [InlineData(4, true)]
+    [InlineData(16, true)]
+    [InlineData(17, false)]
+    public void WorkerCountIsBounded(int workers, bool valid)
+    {
+        Assert.Equal(1, new RazorSearchOptions().RenderQueue.WorkerCount);
+        var options = Bind("{\"Umbraco\":{\"Community\":{\"RazorSearch\":{\"RenderQueue\":{\"WorkerCount\":" + workers + "}}}}}");
+        Assert.Equal(workers, options.RenderQueue.WorkerCount);
+        Assert.Equal(valid, new RazorSearchOptionsValidator().Validate(null, options).Succeeded);
+    }
+
+    [Theory]
     [InlineData(0, 3, 1000)]
     [InlineData(256, 0, 1000)]
     [InlineData(256, 11, 1000)]

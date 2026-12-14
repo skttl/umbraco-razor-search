@@ -6,6 +6,8 @@ internal interface IBackgroundRazorSearchRenderQueue
 {
     ValueTask<RazorSearchRenderJob> DequeueAsync(CancellationToken cancellationToken);
 
+    ValueTask RequeueRetryAsync(RazorSearchRenderJob job, CancellationToken cancellationToken);
+
     bool IsCurrent(RazorSearchRenderJob job);
 
     void Invalidate(Guid contentKey, string? culture = null, bool allCultures = true);

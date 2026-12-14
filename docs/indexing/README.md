@@ -8,9 +8,11 @@ There is one current snapshot per document key and normalized culture. Route and
 
 Publishing queues eligible documents and cultures. Saving a draft does not remove published text. Unpublishing, deletion, recycle-bin moves and exclusions remove affected snapshots. Moves and URL changes refresh affected routes, including descendants. A superseded render cannot restore invalidated content.
 
+Publishing invalidates pending work for the published documents and schedules background discovery of the entire subtree. A descendant can display content inherited from any ancestor, even when its URL stays the same. Repeated pending requests for the same document share a discovery pass. Publishing again during a pass schedules another pass. Existing descendant results can remain visible until discovery and indexing catch up. The dashboard can show an idle render queue while discovery is still pending.
+
 Transient rendering errors preserve the last usable snapshot and record the failed attempt separately. Retries are bounded. New publications during rendering leave work queued for the latest generation.
 
-Snapshot writes and deletes request a distributed Search refresh. Search indexes title as `TextsR1`, headings as `TextsR2`, and body as `Texts`, using the package's fixed aliases. Summary text is used for result display rather than full-text matching.
+Final render attempts and snapshot deletions request a distributed Search refresh. Intermediate retries record the failure without requesting a refresh. Even an unchanged successful render requests a refresh because permissions, paths and custom fields can change independently of the rendered text. Search indexes title as `TextsR1`, headings as `TextsR2`, and body as `Texts`, using the package's fixed aliases. Summary text is used for result display rather than full-text matching.
 
 The public field aliases are:
 
@@ -102,9 +104,9 @@ The queue, operations and job history live in memory. Restarting loses unfinishe
 
 ## Load balancing
 
-The supported beta topology is one dedicated backoffice server and multiple frontend servers. They share SQL Server and snapshot data but have separate local Examine index directories. SQLite is for single-instance use and is not release-verified in this beta; see the [known limitations](../release-notes.md).
+The supported topology is one dedicated backoffice server and multiple frontend servers. They share SQL Server and snapshot data but have separate local Examine index directories. SQLite is for single-instance use and is not release-verified for concurrent publishing. See the [known limitations](../release-notes.md).
 
-The backoffice owns render jobs and management operations. Frontends read snapshots and receive index refreshes through Umbraco Search's distributed cache mechanism. RazorSearch leaves `sameOriginOnly` at its default false for this local-index topology. Multiple active backoffice servers are outside the beta scope.
+The backoffice owns render jobs and management operations. Frontends read snapshots and receive index refreshes through Umbraco Search's distributed cache mechanism. RazorSearch leaves `sameOriginOnly` at its default false for this local-index topology. Multiple active backoffice servers are unsupported.
 
 Configure an internal render destination on the dedicated backoffice, for example:
 
